@@ -64,7 +64,14 @@ struct PlaylistDetail: View {
                 ContentUnavailableView("Empty playlist", systemImage: "music.note.list",
                                        description: Text("Drag songs from All songs onto this playlist in the sidebar, or right-click songs › Add to playlist."))
             } else {
-                SongTable(rows: sorted, selection: $selection, sortOrder: $sortOrder, playlistID: playlist.id)
+                SongTable(rows: sorted, selection: $selection, sortOrder: $sortOrder, playlistID: playlist.id,
+                          dragVersion: version)
+                HStack {
+                    Image(systemName: "hand.draw")
+                    Text("Select songs (⌘A for all) and drag them into Serato, rekordbox or Finder — they get the \(version == .best ? "Best" : "MP3") files.")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 20).padding(.vertical, 6)
             }
         }
         .onAppear { name = playlist.name; if playlist.songIDs.isEmpty { editingName = true } }

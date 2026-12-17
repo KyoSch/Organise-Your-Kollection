@@ -95,26 +95,30 @@ public enum Waveform {
                                              "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "2000", "-f", "s16le", "-"])
         // Damaged MP3 frames make ffmpeg exit non-zero while still decoding most audio.
         guard r.stdout.count > 4000 else { return ([], 0) }
-        let count = r.stdout.count / 2
+        // Kept in small, explicitly typed steps: older Swift compilers (e.g. Xcode 16)
+        // give up type-checking this when it's written as one closure.
+        let samples: [Int16] = r.stdout.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> [Int16] in
+            Array(raw.bindMemory(to: Int16.self))
+        }
+        let count = samples.count
         var out = [Float](repeating: 0, count: buckets)
-        r.stdout.withUnsafeBytes { raw in
-            let samples = raw.bindMemory(to: Int16.self)
-            let per = max(1, count / buckets)
-            for b in 0..<buckets {
-                let start = b * per
-                if start >= count { break }
-                let end = min(count, start + per)
-                var peak: Int32 = 0
-                var sumSq: Double = 0
-                for i in start..<end {
-                    let v = Int32(Int16(littleEndian: samples[i]))
-                    peak = max(peak, abs(v))
-                    sumSq += Double(v) * Double(v)
-                }
-                // Mix of RMS and peak reads more like a DJ waveform than peak alone.
-                let rms = (sumSq / Double(end - start)).squareRoot()
-                out[b] = Float((rms * 1.6 + Double(peak) * 0.4) / 2 / 32768)
+        let per = max(1, count / buckets)
+        for b in 0..<buckets {
+            let start = b * per
+            if start >= count { break }
+            let end = min(count, start + per)
+            var peak: Int32 = 0
+            var sumSq: Double = 0
+            for i in start..<end {
+                let v = Int32(Int16(littleEndian: samples[i]))
+                peak = max(peak, abs(v))
+                let dv = Double(v)
+                sumSq += dv * dv
             }
+            // Mix of RMS and peak reads more like a DJ waveform than peak alone.
+            let rms: Double = (sumSq / Double(end - start)).squareRoot()
+            let mixed: Double = rms * 1.6 + Double(peak) * 0.4
+            out[b] = Float(mixed / 2.0 / 32768.0)
         }
         let maxV = out.max() ?? 1
         let seconds = Double(count) / 2000

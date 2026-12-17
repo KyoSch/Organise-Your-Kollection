@@ -3,6 +3,26 @@ import SwiftUI
 import AppKit
 import OYKCore
 
+struct LibraryStats {
+    var files = 0
+    var formats: [FormatCount] = []
+    var inBest = 0
+    var inMP3 = 0
+    var notBuilt: [String] = []
+    var ungrouped = 0
+}
+
+final class ProgressThrottle: @unchecked Sendable {
+    private var last = -1.0
+    private let lock = NSLock()
+    func shouldReport(_ p: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard p >= 1 || p - last >= 0.005 || p < last else { return false }
+        last = p
+        return true
+    }
+}
+
 struct WaveformData: Sendable {
     let peaks: [Float]
     let seconds: Double
@@ -35,6 +55,10 @@ final class AppModel: ObservableObject {
     private(set) var rowByID: [String: SongRow] = [:]
     private(set) var songByID: [String: Song] = [:]
     @Published private(set) var flaggedSongs: [Song] = []
+    /// Counts for the overview and sidebar, computed once per change instead of on every redraw.
+    @Published private(set) var stats = LibraryStats()
+    /// Goes up whenever `rows` changes, so screens know when to re-sort.
+    @Published private(set) var rowsRevision = 0
     @Published var sources: [String] = UserDefaults.standard.stringArray(forKey: "sources") ?? [] {
         didSet { UserDefaults.standard.set(sources, forKey: "sources") }
     }
@@ -99,11 +123,29 @@ final class AppModel: ObservableObject {
         if !found.isEmpty { issues += found; objectWillChange.send() }
     }
 
+    func updateStats() {
+        var formats: [AudioFormat: Int] = [:]
+        var files = 0
+        for song in songs { for t in song.tracks { formats[t.format, default: 0] += 1; files += 1 } }
+        var st = LibraryStats()
+        st.files = files
+        st.formats = formats.sorted { $0.key.qualityRank > $1.key.qualityRank }.map { FormatCount(format: $0.key, count: $0.value) }
+        for r in rows {
+            if r.inBest { st.inBest += 1 }
+            if r.inMP3 { st.inMP3 += 1 }
+            if !r.inBest || !r.inMP3 { st.notBuilt.append(r.id) }
+            if r.group.isEmpty { st.ungrouped += 1 }
+        }
+        stats = st
+        rowsRevision += 1
+    }
+
     func refreshDerived() {
         let st = store.state
         songByID = Dictionary(uniqueKeysWithValues: songs.map { ($0.id, $0) })
         rows = songs.map { SongRow($0, state: st) }
         rowByID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        updateStats()
         let checks = st.checks
         // "Needs you": same-format duplicates not compared yet, or compared but uncertain.
         flaggedSongs = songs.filter { song in
@@ -462,6 +504,20 @@ final class AppModel: ObservableObject {
         status = "Accepted \(decisions.count) suggestions — change any of them under Decided automatically"
     }
 
+    // MARK: Dragging songs to other apps
+
+    /// One dragged song: its library file (so Serato/rekordbox/Finder can take it) plus its
+    /// ID (so it can be dropped on one of OYK's own playlists).
+    func dragProvider(for songID: String, version: ExportVersion) -> NSItemProvider {
+        let song = songByID[songID]
+        let path = version == .best
+            ? (state.bestPath[songID] ?? song?.best.path)
+            : (state.mp3Path[songID] ?? song?.bestMP3?.path ?? state.bestPath[songID] ?? song?.best.path)
+        let provider = path.flatMap { NSItemProvider(contentsOf: URL(fileURLWithPath: $0)) } ?? NSItemProvider()
+        provider.registerObject(songID as NSString, visibility: .ownProcess)
+        return provider
+    }
+
     // MARK: Diagnostics (to paste into a chat or a GitHub issue)
 
     func diagnosticsText() -> String {
@@ -643,6 +699,7 @@ final class AppModel: ObservableObject {
         try? store.update(change)
         rows = songs.map { SongRow($0, state: store.state) }
         rowByID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        updateStats()
         refreshGroupSuggestions()
     }
 
@@ -855,7 +912,10 @@ final class AppModel: ObservableObject {
         status = label + "…"
         progress = 0
         Task.detached(priority: .userInitiated) {
+            // Progress is reported per file; only redraw when it moved at least half a percent.
+            let last = ProgressThrottle()
             let report: @Sendable (Double) -> Void = { p in
+                guard last.shouldReport(p) else { return }
                 Task { @MainActor in self.progress = p }
             }
             do {

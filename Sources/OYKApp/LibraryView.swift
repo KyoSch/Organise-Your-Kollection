@@ -51,7 +51,11 @@ struct LibraryView: View {
         var id: String { rawValue }
     }
 
-    var rows: [SongRow] {
+    /// Filtered + sorted rows, recomputed only when something they depend on changes —
+    /// not on every redraw (that made sorting 4,000+ songs feel stuck).
+    @State private var visible: [SongRow] = []
+
+    func recompute() {
         var r = model.rows
         if mode == .recent {
             let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? .distantPast
@@ -59,16 +63,18 @@ struct LibraryView: View {
         }
         switch filter {
         case .all: break
+        case .noGroup: r = r.filter { $0.group.isEmpty }
         case .missingMP3: r = r.filter { !$0.formats.contains(.mp3) && !$0.inMP3 }
         case .notFiled: r = r.filter { !$0.inBest }
-        case .noGroup: r = r.filter { $0.group.isEmpty }
         }
-        if !search.isEmpty {
-            r = r.filter { $0.artist.localizedCaseInsensitiveContains(search)
-                || $0.title.localizedCaseInsensitiveContains(search)
-                || $0.genre.localizedCaseInsensitiveContains(search) }
+        let q = search.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty {
+            r = r.filter { $0.artist.localizedCaseInsensitiveContains(q)
+                || $0.title.localizedCaseInsensitiveContains(q)
+                || $0.genre.localizedCaseInsensitiveContains(q)
+                || $0.group.localizedCaseInsensitiveContains(q) }
         }
-        return r.sorted(using: sortOrder)
+        visible = r.sorted(using: sortOrder)
     }
 
     var body: some View {
@@ -76,7 +82,7 @@ struct LibraryView: View {
             if model.songs.isEmpty {
                 GettingStarted()
             } else {
-                let rows = self.rows
+                let rows = visible
                 VStack(spacing: 0) {
                     if mode == .all { OverviewHeader() }
                     HStack {
@@ -93,7 +99,16 @@ struct LibraryView: View {
                 }
             }
         }
-        .searchable(text: $search, prompt: "Artist, title or genre")
+        .searchable(text: $search, prompt: "Artist, title, genre or group")
+        .onAppear { recompute() }
+        .onChange(of: model.rowsRevision) { recompute() }
+        .onChange(of: sortOrder) { recompute() }
+        .onChange(of: filter) { recompute() }
+        .task(id: search) {
+            // Wait until typing pauses before filtering 4,000+ songs.
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            if !Task.isCancelled { recompute() }
+        }
         .toolbar {
             ToolbarItem {
                 Button { model.scanSources() } label: { Label("Rescan", systemImage: "arrow.clockwise") }
@@ -124,6 +139,8 @@ struct SongTable: View {
     @Binding var selection: Set<String>
     @Binding var sortOrder: [KeyPathComparator<SongRow>]
     var playlistID: UUID? = nil
+    /// Which file a drag to another app (Serato, rekordbox, Finder) carries.
+    var dragVersion: ExportVersion = .best
 
     var body: some View {
         Table(of: SongRow.self, selection: $selection, sortOrder: $sortOrder) {
@@ -174,7 +191,8 @@ struct SongTable: View {
             .width(min: 80, ideal: 96)
         } rows: {
             ForEach(rows) { row in
-                TableRow(row).draggable(row.id)
+                // Carries the song (for OYK's own playlists) and its file (for Serato, rekordbox, Finder).
+                TableRow(row).itemProvider { model.dragProvider(for: row.id, version: dragVersion) }
             }
         }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -229,17 +247,14 @@ struct AddToPlaylistMenu: View {
 struct OverviewHeader: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        let songs = model.songs
-        let tracks = songs.flatMap(\.tracks)
-        let byFormat = Dictionary(grouping: tracks, by: \.format).mapValues(\.count)
-            .sorted { $0.key.qualityRank > $1.key.qualityRank }
+        let stats = model.stats
+        let songCount = model.rows.count
         VStack(alignment: .leading, spacing: 10) {
             NextStepBanner()
             HStack(spacing: 10) {
-                StatCard(value: songs.count, label: "Songs", detail: "\(tracks.count) files", color: .primary)
-                let inBest = model.rows.filter(\.inBest).count, inMP3 = model.rows.filter(\.inMP3).count
-                StatCard(value: inBest, label: "In Best", detail: progressText(inBest, songs.count), color: .oykOrange)
-                StatCard(value: inMP3, label: "In MP3", detail: progressText(inMP3, songs.count), color: .oykTeal)
+                StatCard(value: songCount, label: "Songs", detail: "\(stats.files) files", color: .primary)
+                StatCard(value: stats.inBest, label: "In Best", detail: progressText(stats.inBest, songCount), color: .oykOrange)
+                StatCard(value: stats.inMP3, label: "In MP3", detail: progressText(stats.inMP3, songCount), color: .oykTeal)
                 Button { model.destination = .duplicates } label: {
                     StatCard(value: model.flaggedSongs.count, label: "To review", detail: "duplicates ›",
                              color: model.flaggedSongs.isEmpty ? .secondary : .orange)
@@ -248,10 +263,10 @@ struct OverviewHeader: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     Text("Files by format").font(.caption).foregroundStyle(.secondary)
-                    ForEach(byFormat, id: \.key) { entry in
-                        FormatChip(label: "\(entry.key.label)  \(entry.value)", warning: !entry.key.isDJReady, color: entry.key.chipColor)
+                    ForEach(stats.formats) { entry in
+                        FormatChip(label: "\(entry.format.label)  \(entry.count)", warning: !entry.format.isDJReady, color: entry.format.chipColor)
                     }
-                    if byFormat.contains(where: { !$0.key.isDJReady }) {
+                    if stats.formats.contains(where: { !$0.format.isDJReady }) {
                         Text("OGG/WMA don't play on CDJs — OYK converts them to MP3")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -270,7 +285,7 @@ struct OverviewHeader: View {
 struct NextStepBanner: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
-        let missing = model.rows.filter { !$0.inBest || !$0.inMP3 }
+        let missing = model.stats.notBuilt
         if model.state.structureOutdated && !model.busy {
             banner(icon: "arrow.triangle.2.circlepath", title: "Your folder structure changed",
                    detail: "The library files still use the old structure. Reorganising only moves files — it takes seconds.") {
@@ -285,7 +300,7 @@ struct NextStepBanner: View {
             banner(icon: "square.stack.3d.up.badge.automatic", title: "\(missing.count) song\(missing.count == 1 ? " isn't" : "s aren't") in your libraries yet",
                    detail: "New songs or versions since your last build. Only these are copied — the rest is skipped.") {
                 Button("Build \(missing.count)…") {
-                    let ids = Set(missing.map(\.id))
+                    let ids = Set(missing)
                     model.preparePlan(for: model.songs.filter { ids.contains($0.id) }, isBatch: false)
                 }
                 .buttonStyle(.borderedProminent)

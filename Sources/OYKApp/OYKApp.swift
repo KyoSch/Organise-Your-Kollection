@@ -107,7 +107,7 @@ struct Sidebar: View {
         List(selection: $model.destination) {
             Section("Library") {
                 Label("All songs", systemImage: "music.note")
-                    .badge(model.songs.count)
+                    .badge(model.rows.count)
                     .tag(Destination.library)
                 Label("Recently added", systemImage: "clock")
                     .tag(Destination.recent)
@@ -115,7 +115,7 @@ struct Sidebar: View {
                     .badge(model.flaggedSongs.count)
                     .tag(Destination.duplicates)
                 Label("Groups", systemImage: "square.grid.2x2")
-                    .badge(model.state.groupSet == nil ? 0 : model.rows.filter { $0.group.isEmpty }.count)
+                    .badge(model.state.groupSet == nil ? 0 : model.stats.ungrouped)
                     .tag(Destination.groups)
             }
 

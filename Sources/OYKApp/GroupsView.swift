@@ -69,11 +69,13 @@ struct GroupsEditor: View {
     @State private var renaming: String?
     @State private var renameText = ""
     @State private var search = ""
+    /// Cached list for the table — recomputed when something changes, not on every redraw.
+    @State private var visible: [SongRow] = []
 
     var body: some View {
         let groups = model.state.songGroups
         let counts = Dictionary(grouping: groups.values, by: { $0 }).mapValues(\.count)
-        let unsortedCount = model.rows.filter { $0.group.isEmpty }.count
+        let unsortedCount = model.stats.ungrouped
         let suggestions = model.groupSuggestions
 
         HSplitView {
@@ -122,11 +124,18 @@ struct GroupsEditor: View {
             VStack(spacing: 0) {
                 header(unsorted: unsortedCount, suggestionCount: suggestions.count)
                 Divider()
-                GroupSongTable(rows: rows(groups: groups), suggestions: suggestions, groups: set.groups,
+                GroupSongTable(rows: visible, suggestions: suggestions, groups: set.groups,
                                selection: $selection)
             }
         }
         .searchable(text: $search, prompt: "Artist or title")
+        .onAppear { visible = rows(groups: model.state.songGroups) }
+        .onChange(of: model.rowsRevision) { visible = rows(groups: model.state.songGroups) }
+        .onChange(of: selectedGroup) { visible = rows(groups: model.state.songGroups) }
+        .task(id: search) {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            if !Task.isCancelled { visible = rows(groups: model.state.songGroups) }
+        }
         .alert("Rename group", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
             Button("Rename") {
@@ -153,12 +162,12 @@ struct GroupsEditor: View {
         // Unsorted: songs with a suggestion first, grouped by suggestion.
         if selectedGroup == nil {
             let s = model.groupSuggestions
-            r.sort { a, b in
-                let sa = s[a.id]?.group ?? "~", sb = s[b.id]?.group ?? "~"
-                return sa == sb ? a.artist.localizedCaseInsensitiveCompare(b.artist) == .orderedAscending : sa < sb
-            }
+            // Pre-compute sort keys once instead of comparing localized strings n·log n times.
+            let keyed = r.map { (row: $0, group: s[$0.id]?.group ?? "~", artist: $0.artist.lowercased()) }
+            r = keyed.sorted { $0.group == $1.group ? $0.artist < $1.artist : $0.group < $1.group }.map { $0.row }
         } else {
-            r.sort { $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending }
+            let keyed = r.map { (row: $0, artist: $0.artist.lowercased()) }
+            r = keyed.sorted { $0.artist < $1.artist }.map { $0.row }
         }
         return r
     }

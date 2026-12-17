@@ -28,21 +28,25 @@ public enum Identity {
     /// Strip noise from a title but keep mix/remix names.
     public static func cleanTitle(_ title: String) -> String {
         var t = title
-        let patterns = [
-            #"\[[A-Z]{2}[A-Z0-9]{3}\d{7}\]"#,          // ISRC like [GBAAP0200005]
-            #"\[[A-Z0-9]{8,}\]"#,                       // other bracketed codes
-            #"\((?i:explicit|clean)\)"#,
-            #"\(\d\)$"#,                                // " (1)"
-            #"(?i)_?spotdown\.org"#,
-            #"(?i)\s*-\s*www\.[^\s]+"#,
-            #"(?i)\s*-\s*(\d{4}\s*)?remaster(ed)?(\s*\d{4})?"#,
-            #"(?i)\((\d{4}\s*)?remaster(ed)?(\s*\d{4})?\)"#,
-            #"(?i)\s*\((feat|ft)\.?[^)]*\)"#,
-            #"(?i)\s+(feat|ft)\.\s.*$"#,
-        ]
-        for p in patterns { t = t.replacingRegex(p, with: "") }
+        for re in titleNoise { t = re.replace(in: t) }
         return t.trimmingCharacters(in: .whitespaces)
     }
+
+    /// Compiled once — building these per call was the slowest part of grouping big libraries.
+    static let titleNoise: [NSRegularExpression] = [
+        #"\[[A-Z]{2}[A-Z0-9]{3}\d{7}\]"#,          // ISRC like [GBAAP0200005]
+        #"\[[A-Z0-9]{8,}\]"#,                       // other bracketed codes
+        #"\((?i:explicit|clean)\)"#,
+        #"\(\d\)$"#,                                // " (1)"
+        #"(?i)_?spotdown\.org"#,
+        #"(?i)\s*-\s*www\.[^\s]+"#,
+        #"(?i)\s*-\s*(\d{4}\s*)?remaster(ed)?(\s*\d{4})?"#,
+        #"(?i)\((\d{4}\s*)?remaster(ed)?(\s*\d{4})?\)"#,
+        #"(?i)\s*\((feat|ft)\.?[^)]*\)"#,
+        #"(?i)\s+(feat|ft)\.\s.*$"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    static let leadingTrackNumber = try! NSRegularExpression(pattern: #"^\d{1,3}(\s*[-.]\s*|\s{2,})"#)
 
     /// Lowercase, strip accents and everything that isn't a letter or digit.
     public static func normalise(_ s: String) -> String {
@@ -63,7 +67,7 @@ public enum Identity {
 
     static func stem(_ track: Track) -> String {
         var s = track.url.deletingPathExtension().lastPathComponent
-        s = s.replacingRegex(#"^\d{1,3}(\s*[-.]\s*|\s{2,})"#, with: "")   // "01. " / "014 - " / "01  "
+        s = leadingTrackNumber.replace(in: s)   // "01. " / "014 - " / "01  "
         return s
     }
 
@@ -85,6 +89,12 @@ public enum Identity {
         })
             .map { Song(id: $0.key, tracks: $0.value) }
             .sorted { $0.displayArtist.localizedCaseInsensitiveCompare($1.displayArtist) == .orderedAscending }
+    }
+}
+
+extension NSRegularExpression {
+    func replace(in s: String, with template: String = "") -> String {
+        stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: template)
     }
 }
 

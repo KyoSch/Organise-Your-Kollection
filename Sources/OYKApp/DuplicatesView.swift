@@ -513,7 +513,10 @@ struct WaveformView: View {
                         let bh = max(2, CGFloat(p) * h)
                         let differs = differences.contains { $0.contains(seconds) }
                         let played = audio.playingPath == path && seconds <= audio.currentTime
-                        let color: Color = differs ? .oykOrange : (played ? .primary.opacity(0.85) : .secondary.opacity(0.55))
+                        let color: Color
+                        if differs { color = Color.oykOrange }
+                        else if played { color = Color.primary.opacity(0.85) }
+                        else { color = Color.secondary.opacity(0.55) }
                         ctx.fill(Path(roundedRect: CGRect(x: x, y: (h - bh) / 2, width: barW, height: bh), cornerRadius: 1),
                                  with: .color(color))
                     }
@@ -584,7 +587,8 @@ struct IdentifyButton: View {
                             Spacer()
                             Text("\(Int(m.score * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
-                        Text([m.artist, m.album, m.duration.map(VersionChecker.clock)].compactMap { $0 }.joined(separator: " · "))
+                        let parts: [String?] = [m.artist, m.album, m.duration.map(VersionChecker.clock)]
+                        Text(parts.compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                         HStack {
                             Button("Use as tags") { onPick(m, false); open = false }
