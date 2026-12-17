@@ -52,10 +52,10 @@ OYK doesn't bundle ffmpeg or Chromaprint (licensing); it finds them in `/opt/hom
 
 ## Install (build from source)
 
-Download the code (green **Code** button › **Download ZIP**) and unzip it, or `git clone https://github.com/KyoSch/OYK.git`. Then in Terminal:
+Download the code (green **Code** button › **Download ZIP**) and unzip it, or `git clone [https://github.com/KyoSch/OYK.git](https://github.com/KyoSch/Organise-Your-Kollection.git)`. Then in Terminal:
 
 ```sh
-cd path/to/OYK
+cd path/to/Organise-Your-Kollection
 bash make-app.sh            # builds OYK.app and puts it in /Applications
 ```
 
