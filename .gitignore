@@ -1,0 +1,11 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+.DS_Store
+._*
+plan.json
+test-issues/
+*.oyk-bak
+OYK-github/
